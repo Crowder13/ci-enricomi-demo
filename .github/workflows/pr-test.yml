@@ -3,9 +3,9 @@ name: PR 测试
 # 标准写法：GitHub 官方托管 runner（public 仓库免费、有 Docker）
 #   → 直接用 EnricoMi/publish-unit-test-result-action@v2（Docker action），
 #     它会：发/更新 PR 评论 + 建 check run + 失败用例行内注解 + 写 job summary。
-# 同仓库 PR 的 GITHUB_TOKEN 可写，所以 checks/pull-requests 两个 write 权限就够了。
-# （若 PR 来自 fork，token 会变只读：需要在仓库设置里允许 fork PR 写 token，
-#   或改用 workflow_run 拆两段发布。）
+# 同仓库 PR 的 GITHUB_TOKEN 可写，所以 checks / pull-requests 两个 write 权限就够了。
+# 若 PR 来自 fork，token 会变只读：需要在仓库设置里允许 fork PR 写 token，
+# 或改用 workflow_run 拆两段发布。
 
 on:
   pull_request:
@@ -45,7 +45,8 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p reports
-          python -m pytest tests -v --junitxml=reports/junit.xml
+          # junit_family=xunit1 才会在 <testcase> 上带 file/line，注解才能落到代码行
+          python -m pytest tests -v -o junit_family=xunit1 --junitxml=reports/junit.xml
 
       - name: 把测试结果发布到 PR
         if: always()
