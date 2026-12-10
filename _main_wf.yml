@@ -1,0 +1,90 @@
+﻿name: PR 测试
+
+# 适配"仓库 CI 都用 pull_request_target"的写法：
+#   - pull_request_target 在 base 仓库上下文运行，fork PR 也能拿到**可写** token，
+#     所以 EnricoMi 能发评论 / 建 check run（这正是它比 pull_request 省事的地方）；
+#   - 但写 token 绝不能和"执行 PR 代码"待在同一个 job 里，所以拆成两个 job：
+#       test   : permissions 只有 contents: read，checkout PR head 跑测试、上传 XML
+#       report : 有 checks/pull-requests write，但不 checkout PR 代码，只读 artifact 发布
+#   - 顶层 permissions 收窄成 contents: read，避免默认全开。
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: 单元测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 跑 PR 代码，只给读权限
+    permissions:
+      contents: read
+    steps:
+      - name: 拉取 PR 代码
+        uses: actions/checkout@v4
+        with:
+          # base 仓库里的 PR head ref，兼容 fork PR
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          # 不给 PR 代码留下 token（否则 .git/config 里能读到）
+          persist-credentials: false
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest
+
+      - name: 运行 pytest 并输出 JUnit XML
+        # 失败也继续，保证结果能发出去
+        continue-on-error: true
+        run: |
+          mkdir -p reports
+          # junit_family=xunit1 才会在 <testcase> 上带 file/line，注解才能落到代码行
+          python -m pytest tests -v -o junit_family=xunit1 --junitxml=reports/junit.xml
+
+      - name: 上传 JUnit XML
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-xml
+          path: reports/junit.xml
+          if-no-files-found: error
+
+  report:
+    name: 发布测试结果
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # 需要写权限，但这个 job 不执行任何 PR 代码
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+      pull-requests: write
+    steps:
+      - name: 下载测试报告
+        uses: actions/download-artifact@v4
+        with:
+          name: junit-xml
+          path: reports
+
+      - name: 把测试结果发布到 PR
+        uses: EnricoMi/publish-unit-test-result-action@v2
+        with:
+          files: reports/junit.xml
+          comment_title: PR 测试结果（pytest）
+          check_name: 单元测试结果

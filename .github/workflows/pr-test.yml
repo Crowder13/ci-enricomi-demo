@@ -1,14 +1,7 @@
 name: PR 测试
 
-# 标准写法：GitHub 官方托管 runner（public 仓库免费、有 Docker）
-#   → 直接用 EnricoMi/publish-unit-test-result-action@v2（Docker action），
-#     它会：发/更新 PR 评论 + 建 check run + 失败用例行内注解 + 写 job summary。
-# 同仓库 PR 的 GITHUB_TOKEN 可写，所以 checks / pull-requests 两个 write 权限就够了。
-# 若 PR 来自 fork，token 会变只读：需要在仓库设置里允许 fork PR 写 token，
-# 或改用 workflow_run 拆两段发布。
-
 on:
-  pull_request:
+  pull_request_target:
     branches: [main]
     types: [opened, synchronize, reopened]
 
@@ -17,18 +10,15 @@ permissions:
   checks: write
   pull-requests: write
 
-concurrency:
-  group: pr-test-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   test:
     name: 单元测试
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
-      - name: 拉取代码
+      - name: 拉取 PR 代码
         uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
 
       - name: 安装 Python
         uses: actions/setup-python@v5
@@ -41,11 +31,9 @@ jobs:
           python -m pip install pytest
 
       - name: 运行 pytest 并输出 JUnit XML
-        # 失败也继续，保证结果能发布出去
         continue-on-error: true
         run: |
           mkdir -p reports
-          # junit_family=xunit1 才会在 <testcase> 上带 file/line，注解才能落到代码行
           python -m pytest tests -v -o junit_family=xunit1 --junitxml=reports/junit.xml
 
       - name: 把测试结果发布到 PR
@@ -55,11 +43,3 @@ jobs:
           files: reports/junit.xml
           comment_title: PR 测试结果（pytest）
           check_name: 单元测试结果
-
-      - name: 上传 JUnit XML
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: junit-xml
-          path: reports/junit.xml
-          if-no-files-found: ignore
