@@ -1,17 +1,12 @@
 name: PR 测试
 
-# 适配"仓库 CI 都用 pull_request_target"的写法：
-#   - pull_request_target 在 base 仓库上下文运行，fork PR 也能拿到**可写** token，
-#     所以 EnricoMi 能发评论 / 建 check run；
-#   - 但写 token 绝不能和"执行 PR 代码"待在同一个 job 里，所以拆两个 job：
-#       test   : permissions 只有 contents: read，checkout PR head 跑测试、上传 XML
-#       report : 有 checks/pull-requests write，但不 checkout PR 代码，只读 artifact 发布
-#   - 顶层 permissions 收窄成 contents: read。
-#
-# 重要前提（2026-12-02 起）：公有仓库默认**禁止** pull_request_target，
-# 未配置 Actions event policy 时所有 pull_request_target 运行会直接 startup_failure。
-# 需要在仓库/组织设置里放行（本仓库已配 allowlist：pull_request, pull_request_target,
-# push, workflow_dispatch）。私有/内部仓库不受此限制。
+# 适配"仓库 CI 都用 pull_request_target"的写法，并且演示 **matrix 多分片只用一个 report job**：
+#   test   : 2 个分片（py3.11 / py3.12），各自上传 junit-xml-<分片名> 的 artifact
+#   report : needs: test → 等全部分片；用 pattern 把全部 artifact 下载合并，交给 EnricoMi 汇总
+# 三个注意点：
+#   1) 分片必须用不同的 artifact 名，否则 upload-artifact@v4 会 409 冲突；
+#   2) 分片内的 XML 文件名也要不同，否则 merge-multiple 合并时会互相覆盖；
+#   3) matrix 要 fail-fast: false，否则一个分片失败会取消其它分片，artifact 就缺了。
 
 on:
   pull_request_target:
@@ -27,44 +22,45 @@ concurrency:
 
 jobs:
   test:
-    name: 单元测试
+    name: 单元测试 (${{ matrix.python-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # 跑 PR 代码，只给读权限
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
     steps:
       - name: 拉取 PR 代码
         uses: actions/checkout@v4
         with:
-          # base 仓库里的 PR head ref，兼容 fork PR
           ref: refs/pull/${{ github.event.pull_request.number }}/head
-          # 不给 PR 代码留下 token（否则 .git/config 里能读到）
           persist-credentials: false
 
-      - name: 安装 Python
+      - name: 安装 Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
       - name: 安装依赖
         run: |
           python -m pip install --upgrade pip
           python -m pip install pytest
 
-      - name: 运行 pytest 并输出 JUnit XML
+      - name: 运行 pytest
         continue-on-error: true
         run: |
           mkdir -p reports
-          # junit_family=xunit1 才会在 <testcase> 上带 file/line，注解才能落到代码行
-          python -m pytest tests -v -o junit_family=xunit1 --junitxml=reports/junit.xml
+          python -m pytest tests -v -o junit_family=xunit1 \
+            --junitxml=reports/junit-${{ matrix.python-version }}.xml
 
-      - name: 上传 JUnit XML
+      - name: 上传本分片的报告
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: junit-xml
-          path: reports/junit.xml
+          name: junit-xml-${{ matrix.python-version }}
+          path: reports/junit-${{ matrix.python-version }}.xml
           if-no-files-found: error
 
   report:
@@ -73,22 +69,22 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # 需要写权限，但这个 job 不执行任何 PR 代码
     permissions:
       contents: read
       actions: read
       checks: write
       pull-requests: write
     steps:
-      - name: 下载测试报告
+      - name: 下载全部分片的报告（合并到一个目录）
         uses: actions/download-artifact@v4
         with:
-          name: junit-xml
+          pattern: junit-xml-*
+          merge-multiple: true
           path: reports
 
       - name: 把测试结果发布到 PR
         uses: EnricoMi/publish-unit-test-result-action@v2
         with:
-          files: reports/junit.xml
+          files: reports/*.xml
           comment_title: PR 测试结果（pytest）
           check_name: 单元测试结果
