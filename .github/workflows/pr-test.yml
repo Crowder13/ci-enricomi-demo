@@ -1,11 +1,7 @@
-name: PR 测试
+﻿name: PR 娴嬭瘯
 
-# 标准写法：GitHub 官方托管 runner（public 仓库免费、有 Docker）
-#   → 直接用 EnricoMi/publish-unit-test-result-action@v2（Docker action），
-#     它会：发/更新 PR 评论 + 建 check run + 失败用例行内注解 + 写 job summary。
-# 同仓库 PR 的 GITHUB_TOKEN 可写，所以 checks/pull-requests 两个 write 权限就够了。
-# （若 PR 来自 fork，token 会变只读：需要在仓库设置里允许 fork PR 写 token，
-#   或改用 workflow_run 拆两段发布。）
+# 鏍囧噯鍐欐硶锛欸itHub 瀹樻柟鎵樼 runner锛坧ublic 浠撳簱鍏嶈垂銆佹湁 Docker锛?#   鈫?鐩存帴鐢?EnricoMi/publish-unit-test-result-action@v2锛圖ocker action锛夛紝
+#     瀹冧細锛氬彂/鏇存柊 PR 璇勮 + 寤?check run + 澶辫触鐢ㄤ緥琛屽唴娉ㄨВ + 鍐?job summary銆?# 鍚屼粨搴?PR 鐨?GITHUB_TOKEN 鍙啓锛屾墍浠?checks/pull-requests 涓や釜 write 鏉冮檺灏卞浜嗐€?# 锛堣嫢 PR 鏉ヨ嚜 fork锛宼oken 浼氬彉鍙锛氶渶瑕佸湪浠撳簱璁剧疆閲屽厑璁?fork PR 鍐?token锛?#   鎴栨敼鐢?workflow_run 鎷嗕袱娈靛彂甯冦€傦級
 
 on:
   pull_request:
@@ -23,39 +19,37 @@ concurrency:
 
 jobs:
   test:
-    name: 单元测试
+    name: 鍗曞厓娴嬭瘯
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: 拉取代码
+      - name: 鎷夊彇浠ｇ爜
         uses: actions/checkout@v4
 
-      - name: 安装 Python
+      - name: 瀹夎 Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: 安装依赖
+      - name: 瀹夎渚濊禆
         run: |
           python -m pip install --upgrade pip
           python -m pip install pytest
 
-      - name: 运行 pytest 并输出 JUnit XML
-        # 失败也继续，保证结果能发布出去
-        continue-on-error: true
+      - name: 杩愯 pytest 骞惰緭鍑?JUnit XML
+        # 澶辫触涔熺户缁紝淇濊瘉缁撴灉鑳藉彂甯冨嚭鍘?        continue-on-error: true
         run: |
           mkdir -p reports
-          python -m pytest tests -v --junitxml=reports/junit.xml
+          python -m pytest tests -v -o junit_family=xunit1 --junitxml=reports/junit.xml
 
-      - name: 把测试结果发布到 PR
+      - name: 鎶婃祴璇曠粨鏋滃彂甯冨埌 PR
         if: always()
         uses: EnricoMi/publish-unit-test-result-action@v2
         with:
           files: reports/junit.xml
-          comment_title: PR 测试结果（pytest）
-          check_name: 单元测试结果
+          comment_title: PR 娴嬭瘯缁撴灉锛坧ytest锛?          check_name: 鍗曞厓娴嬭瘯缁撴灉
 
-      - name: 上传 JUnit XML
+      - name: 涓婁紶 JUnit XML
         if: always()
         uses: actions/upload-artifact@v4
         with:
